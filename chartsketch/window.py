@@ -4,15 +4,25 @@ from PySide6.QtCore import Qt, QRectF, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPdfWriter, QPageSize, QPageLayout, QShortcut
 from PySide6.QtWidgets import (QMainWindow, QToolBar, QToolButton, QLabel, QComboBox, QCheckBox, QWidget,
                                QVBoxLayout, QHBoxLayout, QGroupBox, QPushButton, QSpinBox, QLineEdit,
-                               QFileDialog, QColorDialog, QMenu, QButtonGroup, QMessageBox, QSizePolicy)
+                               QFileDialog, QColorDialog, QMenu, QButtonGroup, QMessageBox, QSizePolicy, QGridLayout, QScrollArea)
 from .canvas import Scene, View
-from .items import Shape
+from .items import Shape, TEXTUAL, FIB, FIB_DEFAULT
 
-TOOLS = [("select", "Select", "Select / move / resize (Esc)"), ("pan", "Pan", "Pan the canvas (or hold middle mouse)"),
-         ("trendline", "Trend", "Trendline"), ("hline", "H-Line", "Horizontal line"),
-         ("hray", "H-Ray", "Horizontal ray"), ("vline", "V-Line", "Vertical line"),
-         ("extline", "Ext", "Extended line"), ("rect", "Rect", "Rectangle"),
-         ("arrow", "Arrow", "Arrow"), ("brush", "Brush", "Freehand brush"), ("text", "Text", "Text annotation")]
+SECTIONS = [
+    ("Basic", [("select", "Select", "Select / move / resize (Esc)"), ("pan", "Pan", "Pan (or hold middle mouse)"),
+               ("trendline", "Trend", "Trendline"), ("hline", "H-Line", "Horizontal line"),
+               ("hray", "H-Ray", "Horizontal ray"), ("vline", "V-Line", "Vertical line"),
+               ("extline", "Ext", "Extended line"), ("rect", "Rect", "Rectangle"),
+               ("arrow", "Arrow", "Arrow"), ("brush", "Brush", "Freehand brush"),
+               ("text", "Text", "Text annotation"), ("channel", "Channel", "Parallel channel (drag, then adjust 3rd handle)")]),
+    ("Fibonacci", [("fibret", "Fib Ret", "Fibonacci retracement"), ("fibext", "Fib Ext", "Fibonacci extension")]),
+    ("Structure", [("HH", "HH", "Higher High"), ("HL", "HL", "Higher Low"), ("LH", "LH", "Lower High"),
+                   ("LL", "LL", "Lower Low"), ("BOS", "BOS", "Break of Structure (drag)"),
+                   ("CHOCH", "CHOCH", "Change of Character (drag)"), ("EQH", "EQH", "Equal Highs (drag)"),
+                   ("EQL", "EQL", "Equal Lows (drag)"), ("BSL", "BSL", "Buy-Side Liquidity"),
+                   ("SSL", "SSL", "Sell-Side Liquidity")]),
+    ("Measure", [("measure", "Measure", "Price, %, bars and time between two points")]),
+]
 
 QSS = """
 QMainWindow, QWidget { background:#1e222d; color:#d1d4dc; font-size:12px; }
@@ -102,21 +112,39 @@ class MainWindow(QMainWindow):
     def _build_left(self):
         tb = QToolBar("Tools")
         tb.setMovable(False)
-        tb.setOrientation(Qt.Vertical)
         self.addToolBar(Qt.LeftToolBarArea, tb)
+        body = QWidget()
+        grid = QGridLayout(body)
+        grid.setContentsMargins(2, 2, 2, 2)
+        grid.setSpacing(3)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.tool_btns = {}
-        for key, label, tip in TOOLS:
-            b = QToolButton()
-            b.setText(label)
-            b.setToolTip(tip)
-            b.setCheckable(True)
-            b.setFixedSize(58, 34)
-            b.clicked.connect(lambda _=False, k=key: self.set_tool(k))
-            self.group.addButton(b)
-            tb.addWidget(b)
-            self.tool_btns[key] = b
+        row = 0
+        for title, tools in SECTIONS:
+            lab = QLabel(title)
+            lab.setStyleSheet("color:#787b86; font-size:10px; margin-top:6px;")
+            grid.addWidget(lab, row, 0, 1, 2)
+            row += 1
+            for n, (key, label, tip) in enumerate(tools):
+                b = QToolButton()
+                b.setText(label)
+                b.setToolTip(tip)
+                b.setCheckable(True)
+                b.setFixedSize(62, 28)
+                b.setStyleSheet("padding:2px;")
+                b.clicked.connect(lambda _=False, k=key: self.set_tool(k))
+                self.group.addButton(b)
+                grid.addWidget(b, row + n // 2, n % 2)
+                self.tool_btns[key] = b
+            row += (len(tools) + 1) // 2
+        grid.setRowStretch(row, 1)
+        sa = QScrollArea()
+        sa.setWidget(body)
+        sa.setWidgetResizable(True)
+        sa.setFixedWidth(150)
+        sa.setFrameShape(QScrollArea.NoFrame)
+        tb.addWidget(sa)
         self.tool_btns["select"].setChecked(True)
 
     def _build_right(self):
@@ -234,7 +262,9 @@ class MainWindow(QMainWindow):
             self._paint_btn(self.color_btn, self.scene.color)
             self.width_spin.setValue(self.scene.width)
             self.text_edit.setText("")
-        self.text_edit.setEnabled(bool(sel) and sel[0].kind == "text")
+        self.text_edit.setEnabled(bool(sel) and sel[0].kind in TEXTUAL)
+        self.text_edit.setPlaceholderText("Fib levels, e.g. 0, 0.5, 1, 1.618" if sel and sel[0].kind in FIB
+                                          else "Text / label")
         self.dup_btn.setEnabled(bool(sel))
         self.del_btn.setEnabled(bool(sel))
         self._updating = False
@@ -261,8 +291,14 @@ class MainWindow(QMainWindow):
             self.scene.width = v
 
     def _text_changed(self):
-        if not self._updating and self._sel() and self._sel()[0].kind == "text" and self.text_edit.text():
-            self.scene.edit_selected(text=self.text_edit.text())
+        sel = self._sel()
+        if self._updating or not sel or sel[0].kind not in TEXTUAL:
+            return
+        t = self.text_edit.text().strip()
+        if not t and sel[0].kind in FIB:
+            t = FIB_DEFAULT
+        if t:
+            self.scene.edit_selected(text=t)
 
     # ---------- project files ----------
     def to_dict(self):

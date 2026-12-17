@@ -5,11 +5,7 @@ import datetime
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QUndoStack, QUndoCommand, QFont
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsView, QInputDialog
-from .items import Shape, KINDS
-
-PS = 25.0   # scene units per price unit
-CW = 10.0   # scene units per candle
-START = datetime.date(2023, 1, 2)
+from .items import Shape, KINDS, TOOLSPEC, PS, CW, START
 
 
 def gen_candles(n=400, seed=7):
@@ -107,24 +103,32 @@ class Scene(QGraphicsScene):
         if self.tool == "pan":
             e.ignore()
             return
-        k, p, text = self.tool, e.scenePos(), ""
-        if k == "text":
+        tool, p, text = self.tool, e.scenePos(), ""
+        if tool == "text":
             text, ok = QInputDialog.getText(None, "Text annotation", "Text:")
             if not ok or not text:
                 self.tool_done.emit()
                 return
-        n = KINDS[k]
+        kind, dcol, dtext = TOOLSPEC[tool]
+        n = KINDS[kind]
         self.clearSelection()
-        self.cur = Shape(k, [p] if n != 2 else [p, p], self.color, self.width, text)
+        self.cur = Shape(kind, [p] * max(n, 1), dcol or self.color, self.width, text or dtext)
         self.addItem(self.cur)
-        if n != 2 and k != "brush":
+        if n == 1:
             self._finish()
 
     def mouseMoveEvent(self, e):
-        if self.cur is not None and (self.cur.kind == "brush" or KINDS[self.cur.kind] == 2):
-            p = e.scenePos()
-            pts = self.cur.pts
-            self.cur.set_points(pts + [p] if self.cur.kind == "brush" else [pts[0], p])
+        if self.cur is not None and (self.cur.kind == "brush" or KINDS[self.cur.kind] >= 2):
+            p, c = e.scenePos(), self.cur
+            if c.kind == "brush":
+                c.set_points(c.pts + [p])
+            else:
+                if c.kind == "ms_lvl":
+                    p = QPointF(p.x(), c.pts[0].y())
+                pts = [c.pts[0], p]
+                if c.kind == "channel":
+                    pts.append(p + QPointF(0, 60 / self._px()))
+                c.set_points(pts)
             return
         super().mouseMoveEvent(e)
 
@@ -154,7 +158,7 @@ class Scene(QGraphicsScene):
         it, self.cur = self.cur, None
         n = KINDS[it.kind]
         tiny = 3 / self._px()
-        bad = (n == 2 and (it.pts[1] - it.pts[0]).manhattanLength() < tiny) or (it.kind == "brush" and len(it.pts) < 2)
+        bad = (n >= 2 and (it.pts[1] - it.pts[0]).manhattanLength() < tiny) or (it.kind == "brush" and len(it.pts) < 2)
         if bad:
             self.removeItem(it)
         else:
